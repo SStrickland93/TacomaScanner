@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,6 +22,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -205,6 +207,10 @@ class MainActivity : Activity() {
         addButton(buttons2, "Tilt") { startActivity(Intent(this, InclinometerActivity::class.java)) }
         addButton(buttons2, "Trip") { showTrip() }
         addButton(buttons2, "Battery") { showBattery() }
+        addButton(buttons2, "Scanner") { openScanner() }.setOnLongClickListener {
+            setUpScanner()
+            true
+        }
         root.addView(buttons2, topMargin(10))
 
         return ScrollView(this).apply {
@@ -228,7 +234,7 @@ class MainActivity : Activity() {
         return value
     }
 
-    private fun addButton(parent: LinearLayout, text: String, onClick: () -> Unit) {
+    private fun addButton(parent: LinearLayout, text: String, onClick: () -> Unit): Button {
         val b = Button(this).apply {
             this.text = text
             textSize = 18f
@@ -238,6 +244,7 @@ class MainActivity : Activity() {
         val lp = LinearLayout.LayoutParams(0, dp(64), 1f)
         if (parent.childCount > 0) lp.marginStart = dp(10)
         parent.addView(b, lp)
+        return b
     }
 
     // ---------------------------------------------------------------- rendering
@@ -450,6 +457,92 @@ class MainActivity : Activity() {
             .setMessage(text)
             .setPositiveButton("Close", null)
             .setNeutralButton("Erase history") { _, _ -> BatteryLog.clear(this) }
+            .show()
+    }
+
+    // ---------------------------------------------------------------- police scanner shortcut
+
+    private fun openScanner() {
+        val prefs = Prefs.of(this)
+        val pkg = prefs.getString("scanner_pkg", null)
+        val url = prefs.getString("scanner_url", null)
+        try {
+            when {
+                pkg != null -> {
+                    val launch = packageManager.getLaunchIntentForPackage(pkg)
+                    if (launch != null) startActivity(launch) else {
+                        AppState.lastMessage = "That scanner app isn't installed anymore. Hold the Scanner button to pick another."
+                        render()
+                    }
+                }
+                url != null -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                else -> setUpScanner()
+            }
+        } catch (e: Exception) {
+            AppState.lastMessage = "Couldn't open the scanner: ${e.message}"
+            render()
+        }
+    }
+
+    private fun setUpScanner() {
+        AlertDialog.Builder(this)
+            .setTitle("What should the Scanner button open?")
+            .setItems(arrayOf("A scanner app installed on this unit", "A scanner feed web page (for example, Broadcastify)")) { _, which ->
+                if (which == 0) pickScannerApp() else enterScannerUrl()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickScannerApp() {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcher, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .map { Pair(it.loadLabel(packageManager).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase(Locale.US) }
+        if (apps.isEmpty()) {
+            AppState.lastMessage = "No other apps found on this unit."
+            render()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Choose the scanner app")
+            .setItems(apps.map { it.first }.toTypedArray()) { _, which ->
+                Prefs.of(this).edit()
+                    .putString("scanner_pkg", apps[which].second)
+                    .remove("scanner_url")
+                    .apply()
+                AppState.lastMessage = "Scanner button set to ${apps[which].first}. Hold the button to change it."
+                render()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun enterScannerUrl() {
+        val input = EditText(this).apply {
+            hint = "https://www.broadcastify.com/listen/feed/..."
+            setText(Prefs.of(this@MainActivity).getString("scanner_url", ""))
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Scanner feed web page")
+            .setMessage("Paste the link to your local feed's page.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                var url = input.text.toString().trim()
+                if (url.isEmpty()) return@setPositiveButton
+                if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+                Prefs.of(this).edit()
+                    .putString("scanner_url", url)
+                    .remove("scanner_pkg")
+                    .apply()
+                AppState.lastMessage = "Scanner button set to your feed page. Hold the button to change it."
+                render()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
