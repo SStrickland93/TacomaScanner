@@ -186,6 +186,7 @@ class MainActivity : Activity() {
         }
         addButton(buttons, "Clear codes") { confirmClear() }
         addButton(buttons, "History") { showHistory() }
+        addButton(buttons, "Tilt") { startActivity(Intent(this, InclinometerActivity::class.java)) }
         root.addView(buttons, topMargin(20))
 
         return ScrollView(this).apply {
