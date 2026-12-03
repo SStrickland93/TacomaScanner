@@ -8,8 +8,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.Sensor
@@ -306,15 +304,6 @@ class TiltGauge(context: Context, private val kind: Kind) : View(context) {
         color = Color.parseColor("#4A525A")
         pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
     }
-    private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val glass = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.parseColor("#0E1013")
-    }
-    private val wheel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.parseColor("#3A4148")
-    }
     private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
@@ -375,9 +364,8 @@ class TiltGauge(context: Context, private val kind: Kind) : View(context) {
         needle.color = color
         needle.strokeWidth = r * 0.04f
         canvas.drawLine(cx, cy - r, cx, cy - r * 0.78f, needle)
-        body.color = color
         val s = r * 0.62f
-        if (kind == Kind.ROLL) drawRear(canvas, cx, cy, s) else drawSide(canvas, cx, cy, s)
+        if (kind == Kind.ROLL) TruckArt.drawRear(canvas, cx, cy, s, color) else TruckArt.drawSide(canvas, cx, cy, s, color)
         canvas.restore()
 
         // Readout
@@ -400,57 +388,5 @@ class TiltGauge(context: Context, private val kind: Kind) : View(context) {
             }
         }
         canvas.drawText(label, cx, h - textArea * 0.08f, small)
-    }
-
-    /** Pickup seen from behind. Coordinates are in units of [s], centred on (cx, cy). */
-    private fun drawRear(c: Canvas, cx: Float, cy: Float, s: Float) {
-        fun x(v: Float) = cx + v * s
-        fun y(v: Float) = cy + v * s
-        c.drawRoundRect(RectF(x(-0.78f), y(0.05f), x(-0.50f), y(0.42f)), s * 0.06f, s * 0.06f, wheel)
-        c.drawRoundRect(RectF(x(0.50f), y(0.05f), x(0.78f), y(0.42f)), s * 0.06f, s * 0.06f, wheel)
-        val p = Path().apply {
-            moveTo(x(-0.48f), y(-0.62f))
-            lineTo(x(0.48f), y(-0.62f))
-            lineTo(x(0.56f), y(-0.24f))
-            lineTo(x(0.84f), y(-0.24f))
-            lineTo(x(0.84f), y(0.16f))
-            lineTo(x(-0.84f), y(0.16f))
-            lineTo(x(-0.84f), y(-0.24f))
-            lineTo(x(-0.56f), y(-0.24f))
-            close()
-        }
-        c.drawPath(p, body)
-        c.drawRoundRect(RectF(x(-0.38f), y(-0.55f), x(0.38f), y(-0.32f)), s * 0.04f, s * 0.04f, glass)
-        c.drawRect(RectF(x(-0.74f), y(-0.12f), x(-0.58f), y(0.0f)), glass)
-        c.drawRect(RectF(x(0.58f), y(-0.12f), x(0.74f), y(0.0f)), glass)
-    }
-
-    /** Pickup seen from the side, front to the right. */
-    private fun drawSide(c: Canvas, cx: Float, cy: Float, s: Float) {
-        fun x(v: Float) = cx + v * s
-        fun y(v: Float) = cy + v * s
-        val p = Path().apply {
-            moveTo(x(-1.0f), y(0.14f))
-            lineTo(x(-1.0f), y(-0.22f))
-            lineTo(x(-0.18f), y(-0.22f))
-            lineTo(x(-0.12f), y(-0.58f))
-            lineTo(x(0.34f), y(-0.58f))
-            lineTo(x(0.52f), y(-0.24f))
-            lineTo(x(0.94f), y(-0.18f))
-            lineTo(x(1.0f), y(-0.02f))
-            lineTo(x(1.0f), y(0.14f))
-            close()
-        }
-        c.drawPath(p, body)
-        val win = Path().apply {
-            moveTo(x(-0.05f), y(-0.50f))
-            lineTo(x(0.30f), y(-0.50f))
-            lineTo(x(0.42f), y(-0.27f))
-            lineTo(x(-0.08f), y(-0.27f))
-            close()
-        }
-        c.drawPath(win, glass)
-        c.drawCircle(x(-0.60f), y(0.18f), s * 0.21f, wheel)
-        c.drawCircle(x(0.62f), y(0.18f), s * 0.21f, wheel)
     }
 }

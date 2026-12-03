@@ -142,6 +142,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        top.addView(TruckBadge(this), LinearLayout.LayoutParams(dp(130), dp(56)).apply { marginEnd = dp(14) })
         statusText = label(20f, GREY)
         top.addView(statusText, LinearLayout.LayoutParams(0, WRAP, 1f))
         milText = label(18f, Color.WHITE, true).apply { setPadding(dp(16), dp(8), dp(16), dp(8)) }
