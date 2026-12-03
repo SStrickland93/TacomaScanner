@@ -72,6 +72,7 @@ class ObdService : Service() {
     }
 
     override fun onDestroy() {
+        TripStats.save(this)
         running = false
         closeSocket()
         worker?.interrupt()
@@ -110,8 +111,18 @@ class ObdService : Service() {
         }
     }
 
+    // Per-connection state for trip and battery tracking
+    private var lastLiveAt = 0L
+    private var restingChecked = false
+    private var runningSince = 0L
+    private var chargingLogged = false
+
     private fun monitor(elm: Elm327) {
         var lastCodeScan = 0L
+        lastLiveAt = 0L
+        restingChecked = false
+        runningSince = 0L
+        chargingLogged = false
         while (running) {
             if (AppState.clearRequested) {
                 AppState.clearRequested = false
@@ -137,13 +148,45 @@ class ObdService : Service() {
         val speedKph = ObdParser.pidBytes(elm.query("010D"), 0x0D)?.get(0)
         val rpmBytes = ObdParser.pidBytes(elm.query("010C"), 0x0C)
         val rpm = if (rpmBytes != null && rpmBytes.size >= 2) (rpmBytes[0] * 256 + rpmBytes[1]) / 4 else null
+        val mafBytes = ObdParser.pidBytes(elm.query("0110"), 0x10)
+        val maf = if (mafBytes != null && mafBytes.size >= 2) (mafBytes[0] * 256 + mafBytes[1]) / 100.0 else null
+        val volts = elm.batteryVolts()
+        val mph = speedKph?.let { (it * 0.621371).roundToInt() }
+
+        // Trip stats use the real time between readings.
+        val now = System.currentTimeMillis()
+        if (lastLiveAt != 0L) TripStats.update(this, mph, maf, rpm, (now - lastLiveAt) / 1000.0)
+        lastLiveAt = now
+
+        logBattery(volts, rpm, now)
 
         AppState.live = LiveData(
             coolantF = coolantC?.let { (it * 9.0 / 5.0 + 32).roundToInt() },
-            batteryVolts = elm.batteryVolts(),
-            speedMph = speedKph?.let { (it * 0.621371).roundToInt() },
+            batteryVolts = volts,
+            speedMph = mph,
             rpm = rpm,
+            mafGs = maf,
+            mpgNow = TripStats.instantMpg(mph, maf),
         )
+    }
+
+    private fun logBattery(volts: Double?, rpm: Int?, now: Long) {
+        if (volts == null || rpm == null) return
+        // Resting: the first reading of a connection, if the engine hasn't been started yet.
+        if (!restingChecked) {
+            restingChecked = true
+            if (rpm == 0) BatteryLog.add(this, volts, charging = false)
+        }
+        // Charging: once per drive, after the engine has run for a minute.
+        if (rpm > 500) {
+            if (runningSince == 0L) runningSince = now
+            if (!chargingLogged && now - runningSince > 60_000) {
+                BatteryLog.add(this, volts, charging = true)
+                chargingLogged = true
+            }
+        } else {
+            runningSince = 0L
+        }
     }
 
     private fun scanCodes(elm: Elm327) {

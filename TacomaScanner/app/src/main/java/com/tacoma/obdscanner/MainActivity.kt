@@ -50,6 +50,10 @@ class MainActivity : Activity() {
     private lateinit var voltsValue: TextView
     private lateinit var speedValue: TextView
     private lateinit var rpmValue: TextView
+    private lateinit var airflowValue: TextView
+    private lateinit var mpgValue: TextView
+    private lateinit var tripMpgValue: TextView
+    private lateinit var tripMilesValue: TextView
     private lateinit var bannerText: TextView
     private lateinit var scanInfoText: TextView
     private lateinit var codesBox: LinearLayout
@@ -62,6 +66,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TripStats.load(this)
         setContentView(buildUi())
         val missing = Perms.startupPermissions().filter { !Perms.granted(this, it) }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQ_START)
@@ -151,6 +156,13 @@ class MainActivity : Activity() {
         rpmValue = addGauge(gauges, "RPM")
         root.addView(gauges, topMargin(14))
 
+        val gauges2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        airflowValue = addGauge(gauges2, "Airflow")
+        mpgValue = addGauge(gauges2, "MPG now")
+        tripMpgValue = addGauge(gauges2, "Trip MPG")
+        tripMilesValue = addGauge(gauges2, "Trip miles")
+        root.addView(gauges2, topMargin(10))
+
         // Banner for alerts and messages (tap to dismiss)
         bannerText = label(19f, Color.BLACK, true).apply {
             background = rounded(AMBER)
@@ -186,8 +198,13 @@ class MainActivity : Activity() {
         }
         addButton(buttons, "Clear codes") { confirmClear() }
         addButton(buttons, "History") { showHistory() }
-        addButton(buttons, "Tilt") { startActivity(Intent(this, InclinometerActivity::class.java)) }
         root.addView(buttons, topMargin(20))
+
+        val buttons2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        addButton(buttons2, "Tilt") { startActivity(Intent(this, InclinometerActivity::class.java)) }
+        addButton(buttons2, "Trip") { showTrip() }
+        addButton(buttons2, "Battery") { showBattery() }
+        root.addView(buttons2, topMargin(10))
 
         return ScrollView(this).apply {
             setBackgroundColor(BG)
@@ -253,6 +270,14 @@ class MainActivity : Activity() {
         voltsValue.setTextColor(if (live.batteryVolts != null && live.batteryVolts < 12.0) AMBER else Color.WHITE)
         speedValue.text = live.speedMph?.let { "$it mph" } ?: "--"
         rpmValue.text = live.rpm?.toString() ?: "--"
+        airflowValue.text = live.mafGs?.let { String.format(Locale.US, "%.1f g/s", it) } ?: "--"
+        mpgValue.text = when {
+            live.mpgNow != null -> String.format(Locale.US, "%.1f", live.mpgNow)
+            live.speedMph == 0 && (live.rpm ?: 0) > 0 -> "Idle"
+            else -> "--"
+        }
+        tripMpgValue.text = TripStats.averageMpg()?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
+        tripMilesValue.text = String.format(Locale.US, "%.1f", TripStats.distanceMi)
 
         val msg = AppState.lastMessage
         bannerText.visibility = if (msg == null) View.GONE else View.VISIBLE
@@ -345,6 +370,85 @@ class MainActivity : Activity() {
             .setMessage(text)
             .setPositiveButton("Close", null)
             .setNeutralButton("Erase history") { _, _ -> CodeHistory.clear(this) }
+            .show()
+    }
+
+    // ---------------------------------------------------------------- trip and battery
+
+    private fun duration(sec: Double): String {
+        val total = sec.toLong()
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        return if (h > 0) "${h}h ${m}m" else "${m}m"
+    }
+
+    private fun showTrip() {
+        TripStats.load(this)
+        val fmt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        val avg = TripStats.averageMpg()
+        val text = buildString {
+            append("Since ${fmt.format(Date(TripStats.startedAt))}\n\n")
+            append(String.format(Locale.US, "Distance: %.1f miles\n", TripStats.distanceMi))
+            append("Engine running: ${duration(TripStats.driveSec)}\n")
+            append("Idling: ${duration(TripStats.idleSec)}\n")
+            append(String.format(Locale.US, "Fuel used: %.2f gallons (estimate)\n", TripStats.fuelGal))
+            append("Average MPG: ${avg?.let { String.format(Locale.US, "%.1f", it) } ?: "not enough driving yet"}\n")
+            append("Top speed: ${TripStats.maxMph} mph\n\n")
+            append("MPG is estimated from the engine's airflow, so expect it to differ from a fill-up calculation by up to about 10%.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Trip")
+            .setMessage(text)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Reset trip") { _, _ ->
+                TripStats.reset(this)
+                render()
+            }
+            .show()
+    }
+
+    private fun showBattery() {
+        val entries = BatteryLog.all(this)
+        val fmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        val resting = entries.filter { !it.charging }
+        val charging = entries.filter { it.charging }
+        val text = buildString {
+            if (resting.isNotEmpty()) {
+                val last = resting.last()
+                append(String.format(Locale.US, "Resting: %.1f V, %s\n", last.volts, BatteryLog.restingVerdict(last.volts)))
+            } else {
+                append("Resting: no reading yet\n")
+            }
+            if (charging.isNotEmpty()) {
+                val last = charging.last()
+                append(String.format(Locale.US, "Charging: %.1f V, %s\n", last.volts, BatteryLog.chargingVerdict(last.volts)))
+            } else {
+                append("Charging: no reading yet\n")
+            }
+            if (resting.size >= 6) {
+                val recent = resting.takeLast(3).map { it.volts }.average()
+                val earlier = resting.dropLast(3).takeLast(5).map { it.volts }.average()
+                val change = recent - earlier
+                append(
+                    when {
+                        change <= -0.15 -> String.format(Locale.US, "Trend: resting voltage has dropped %.2f V recently. The battery may be wearing out.\n", -change)
+                        else -> "Trend: steady\n"
+                    }
+                )
+            }
+            append("\nTip: for a resting reading, turn the key to ON and wait for the green \"Connected\" status before starting the engine.\n")
+            if (entries.isNotEmpty()) {
+                append("\nRecent readings:\n")
+                entries.takeLast(15).reversed().forEach {
+                    append(String.format(Locale.US, "%s   %.1f V   %s\n", fmt.format(Date(it.time)), it.volts, if (it.charging) "charging" else "resting"))
+                }
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Battery health")
+            .setMessage(text)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Erase history") { _, _ -> BatteryLog.clear(this) }
             .show()
     }
 

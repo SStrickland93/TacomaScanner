@@ -16,6 +16,8 @@ data class LiveData(
     val batteryVolts: Double? = null,
     val speedMph: Int? = null,
     val rpm: Int? = null,
+    val mafGs: Double? = null,
+    val mpgNow: Double? = null,
 )
 
 /** Shared between the background service (which writes) and the screen (which reads). */
