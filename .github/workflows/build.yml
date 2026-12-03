@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,7 +28,19 @@ jobs:
       - name: Build
         run: gradle assembleDebug --no-daemon --console=plain --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Name the file
+        run: cp app/build/outputs/apk/debug/app-debug.apk TacomaScanner.apk
+
+      - name: Keep a copy on the run page
+        uses: actions/upload-artifact@v4
         with:
           name: TacomaScanner-apk
-          path: TacomaScanner/app/build/outputs/apk/debug/app-debug.apk
+          path: TacomaScanner/TacomaScanner.apk
+
+      - name: Publish a download link
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: Tacoma Scanner (latest build)
+          body: Install TacomaScanner.apk on the radio. This release is replaced each time the app is rebuilt.
+          files: TacomaScanner/TacomaScanner.apk
